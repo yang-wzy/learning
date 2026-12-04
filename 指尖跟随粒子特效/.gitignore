@@ -1,0 +1,26 @@
+# 依赖与构建产物
+node_modules/
+dist/
+.pnpm-store/
+.npm-cache/
+
+# MediaPipe Tasks for Web 的 wasm 与手势模型（由 scripts/setup-vision.mjs 生成，约 21MB）
+public/wasm/
+public/models/
+
+# 本地证书（HTTPS 调试用，不要提交）
+certs/
+
+# 验证用截图（无头浏览器自检产物，可随时删除）
+screenshots/
+
+# 本地临时目录
+.tmp-*/
+.pnpm-store/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log

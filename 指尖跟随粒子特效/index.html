@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#06040f" />
+    <meta
+      name="description"
+      content="手势控制的魔法烟花：MediaPipe Tasks for Web 手势识别 + Three.js 圆环粒子烟花。握拳蓄能、张手绽放。"
+    />
+    <title>魔法手势烟花 · Magic Gesture Fireworks</title>
+    <!-- 内联 SVG 图标：避免浏览器请求 /favicon.ico 产生 404 -->
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%23ffcd6a' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23ffcd6a'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./src/styles/main.css" />
+  </head>
+  <body>
+    <!-- WebGL 画布 -->
+    <canvas id="stage" aria-label="魔法烟花画布"></canvas>
+    <!-- 2D 叠加层：魔法阵、能量环、调试骨架 -->
+    <canvas id="overlay"></canvas>
+    <!-- 氛围层：暗角与噪点（纯 CSS，零 GPU 成本） -->
+    <div class="vignette" aria-hidden="true"></div>
+
+    <!-- 顶部状态栏 -->
+    <header class="hud" id="hud">
+      <div class="hud__brand">
+        <span class="hud__sigil" aria-hidden="true">✦</span>
+        <span class="hud__title">魔法手势烟花</span>
+      </div>
+
+      <div class="hud__telemetry" id="telemetry">
+        <span class="chip" id="stat-mode">自动演示</span>
+        <span class="chip" id="stat-state">待机</span>
+        <span class="chip" id="stat-fps">-- FPS</span>
+        <span class="chip" data-compact="hide" id="stat-particles">0 粒子</span>
+        <span class="chip" id="stat-tier">标准</span>
+        <span class="chip chip--warn" id="stat-quality" hidden>画质自动下调</span>
+      </div>
+    </header>
+
+    <!-- 手势能量指示（左上角） -->
+    <section class="gauge" id="gauge" aria-hidden="true">
+      <div class="gauge__label">
+        <span>蓄能</span>
+        <strong id="gauge-tension">0.00</strong>
+      </div>
+      <div class="bar"><div class="bar__fill" id="charge-fill"></div></div>
+      <div class="gauge__hint" id="gauge-hint">握拳开始蓄能</div>
+    </section>
+
+    <!-- 摄像头预览 + 关键点调试（默认关闭，可在设置里开启） -->
+    <aside class="cam" id="cam-panel" hidden>
+      <div class="cam__head">
+        <span>摄像头预览</span>
+        <button class="icon-btn" id="btn-cam-close" title="关闭预览" aria-label="关闭预览">✕</button>
+      </div>
+      <div class="cam__body">
+        <video id="cam-video" playsinline muted autoplay></video>
+        <canvas id="cam-canvas"></canvas>
+      </div>
+      <p class="cam__note" id="cam-note">手部关键点调试视图</p>
+    </aside>
+
+    <!-- 设置面板 -->
+    <aside class="panel" id="panel" hidden>
+      <div class="panel__head">
+        <h2>控制面板</h2>
+        <button class="icon-btn" id="btn-panel-close" title="收起面板" aria-label="收起面板">✕</button>
+      </div>
+      <div class="panel__body">
+        <div class="field">
+          <span class="field__label">当前模式</span>
+          <div class="field__value" id="mode-value">自动演示</div>
+        </div>
+        <div class="field">
+          <span class="field__label">画质档位</span>
+          <div class="field__value" id="tier-value">标准 · 6000 粒子上限</div>
+        </div>
+        <div class="field">
+          <span class="field__label">设备</span>
+          <div class="field__value" id="device-value">-</div>
+        </div>
+        <div class="field">
+          <span class="field__label">已施放</span>
+          <div class="field__value" id="fire-value">0 次</div>
+        </div>
+        <div class="field">
+          <span class="field__label">摄像头叠加不透明度</span>
+          <input id="cam-opacity" type="range" min="0" max="60" value="26" />
+        </div>
+        <p class="panel__note" id="panel-note">
+          提示：握拳蓄能，张开手掌引爆；再次施放需要先重新握拳。
+        </p>
+      </div>
+    </aside>
+
+    <!-- 底部操作栏（触屏友好，均为点击操作，不依赖悬停） -->
+    <nav class="controls" id="controls" aria-label="操作">
+      <div class="controls__row">
+        <button class="btn" id="btn-start" data-primary="true" data-short="开始">开始互动</button>
+        <button class="btn" id="btn-mode-hand" data-short="手势" title="摄像头手势模式">手势识别</button>
+        <button class="btn" id="btn-mode-pointer" data-short="触屏" title="鼠标 / 触屏模式">鼠标触屏</button>
+        <button class="btn" id="btn-mode-auto" data-short="演示" title="自动演示模式">自动演示</button>
+      </div>
+      <div class="controls__row controls__row--sub">
+        <button class="btn btn--ghost" id="btn-tier-lite" data-short="轻" title="轻量画质（中低端设备）">轻量</button>
+        <button class="btn btn--ghost" id="btn-tier-standard" data-short="标" title="标准画质（安卓默认）">标准</button>
+        <button class="btn btn--ghost" id="btn-tier-high" data-short="高" title="高画质（高性能设备）">高画质</button>
+        <button class="btn btn--ghost" id="btn-auto-quality" data-short="自适应" aria-pressed="true" title="按帧率自动升降档">自适应</button>
+      </div>
+      <div class="controls__row controls__row--sub">
+        <button class="btn btn--ghost" id="btn-cam-toggle" data-short="摄像头">开启摄像头</button>
+        <button class="btn btn--ghost" id="btn-debug-toggle" data-short="关键点" aria-pressed="false" title="显示摄像头预览与 21 个关键点">关键点</button>
+        <button class="btn btn--ghost" id="btn-burst" data-short="施放" title="不等手势，直接放一朵烟花">立即施放</button>
+        <button class="btn btn--ghost" id="btn-settings" data-short="设置" title="设置 / 设备信息">设置</button>
+      </div>
+    </nav>
+
+    <!-- 提示条 -->
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+
+    <!-- 运行诊断面板（默认收起；点「设置」里的诊断按钮或按 D 展开，便于截图反馈问题） -->
+    <div class="diag" id="diag" hidden>
+      <div class="diag__title">运行诊断</div>
+      <div class="diag__row" id="diag-a">-</div>
+      <div class="diag__row" id="diag-b">-</div>
+      <div class="diag__row diag__row--err" id="diag-err" hidden></div>
+    </div>
+
+    <!-- 启动遮罩 -->
+    <div class="splash" id="splash">
+      <div class="splash__card">
+        <div class="splash__sigil" aria-hidden="true">✦</div>
+        <h1>魔法手势烟花</h1>
+        <p class="splash__sub">握拳蓄能 · 张开手掌引爆</p>
+        <p class="splash__text" id="splash-text">
+          正在检查运行环境（WebGL、摄像头、MediaPipe）…
+        </p>
+        <div class="splash__actions">
+          <button class="btn" id="btn-splash-start" disabled>开始互动</button>
+          <button class="btn btn--ghost" id="btn-splash-pointer">先用鼠标 / 触屏</button>
+          <button class="btn btn--ghost" id="btn-splash-camera">开启摄像头手势</button>
+        </div>
+        <p class="splash__tip">
+          摄像头需要 https 或 localhost 才能使用；不需要摄像头时可用鼠标 / 触屏或自动演示。
+        </p>
+      </div>
+    </div>
+
+    <!--
+      file:// 兜底提示（必须是普通脚本，不能是 module）
+      直接双击 index.html 时地址栏是 file://，浏览器会以 CORS 为由拒绝加载
+      <script type="module">，所以下面的主程序不会执行，页面会一直停在「正在检查运行环境…」。
+      普通内联脚本在 file:// 下仍会执行，用来把原因和正确打开方式讲清楚。
+    -->
+    <script>
+      (function () {
+        if (location.protocol !== 'file:') return;
+        var text = document.getElementById('splash-text');
+        if (text) {
+          text.textContent = [
+            '当前是以「本地文件」方式打开的（地址栏是 file://），',
+            '浏览器不允许加载模块脚本，所以这个项目无法正常启动。',
+            '',
+            '请任选一种方式打开：',
+            '① 双击项目根目录里的「启动.bat」（最简单，自动开服务器并打开浏览器）',
+            '② 在项目目录执行  npm run dev  然后访问  http://localhost:5173/',
+            '③ 或执行  node scripts/serve.mjs  访问  http://localhost:4173/',
+          ].join('\n');
+        }
+        var start = document.getElementById('btn-splash-start');
+        if (start) {
+          start.disabled = true;
+          start.textContent = '请先启动本地服务器';
+        }
+        var pointer = document.getElementById('btn-splash-pointer');
+        if (pointer) pointer.disabled = true;
+        var camera = document.getElementById('btn-splash-camera');
+        if (camera) camera.disabled = true;
+        var tip = document.querySelector('.splash__tip');
+        if (tip) tip.textContent = '不能直接双击 index.html —— 这个项目需要本地 HTTP 服务。';
+      })();
+    </script>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

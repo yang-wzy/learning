@@ -1,0 +1,6 @@
+# pnpm 11 起，构建脚本白名单等设置迁移到本文件（package.json 的 "pnpm" 字段不再生效）
+# 允许 esbuild 安装其原生二进制（Vite 依赖）
+onlyBuiltDependencies:
+  - esbuild
+allowBuilds:
+  esbuild: true
